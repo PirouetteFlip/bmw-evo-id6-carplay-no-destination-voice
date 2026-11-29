@@ -3,7 +3,7 @@
 
 English translation of the Korean write-up · 2026-11-25
 
-**License**: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) © 2026 PirouetteFlip. You may copy, modify and redistribute this freely as long as you credit the author and link to the original. The risk notice and disclaimer below still apply.
+**License**: [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) © 2026 PirouetteFlip. You may copy, modify and redistribute this as long as you credit the author and link to the original, use it for noncommercial purposes only, and release anything you build on it under the same license. The risk notice and disclaimer below still apply. (Copies obtained under CC BY 4.0 before 2026-11-29 keep those terms.)
 
 ## Risks and disclaimer
 
