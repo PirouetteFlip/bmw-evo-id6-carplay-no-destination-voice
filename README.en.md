@@ -1,181 +1,171 @@
 한국어: [README.md](README.md)
-# BMW EVO ID6: Restoring CarPlay Voice Guidance Without a Destination
 
-English translation of the Korean write-up · 2026-11-25
+# BMW EVO ID6 CarPlay: Voice Guidance Without a Destination
 
-**License**: [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) © 2026 PirouetteFlip. You may copy, modify and redistribute this as long as you credit the author and link to the original, use it for noncommercial purposes only, and release anything you build on it under the same license. The risk notice and disclaimer below still apply.
+PirouetteFlip · License [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) (credit the author, noncommercial use only, share under the same license)
 
-## Risks and disclaimer
+## What does this fix?
 
-- **Risk of a non-booting head unit**: this modifies an executable on the head unit. If something goes wrong, it may no longer boot.
-- **Back up first**: make backups in two places (the car's internal file system and a USB stick) before you start.
-- **Responsibility**: everything you do is at your own risk, and it may affect your vehicle warranty.
-- **Scope of the author**: the author only shares what was applied to and verified on a single car. The author cannot take responsibility or help if something goes wrong.
-- **Other firmware / models**: the layout of the executable may differ. Before trying, use AI or other tools to check whether this applies to your car.
-- **What is shared**: only a description of the method, not a patch program.
+On BMW cars with EVO iDrive 6, when you use CarPlay navigation **without a destination** (free driving, called "안심주행" in Korean navigation apps), voice prompts such as speed camera alerts are silent. As soon as you set a destination, the voice comes back. It happens with every app (Tmap, Naver Map, Apple Maps, and so on).
 
-## Summary
+With this patch, **CarPlay voice prompts play even without a destination.** Music, phone calls and the built-in navigation keep working normally.
 
-In no-destination driving (CarPlay running with no route set; called "안심주행" in Korean navigation apps), CarPlay navigation voice prompts were silent. This was fixed by changing one 4-byte instruction in the `Connectivity` executable, and it was verified on one real car.
+Many users have applied it to their own cars, either by hand or with programs built from this method, and confirmed that it works without problems.
 
-- **Symptom**: in no-destination driving, Tmap, Naver Map and Apple Maps all produce no voice guidance.
-- **Cause**: when a destination is set, navigation ownership goes to the iPhone (`Navigation Owner: Apple Device` in the CarPlay log), and only then is the CarPlay guidance audio connected to the output channel (source 23 → sink 4). Without a destination the log says `Navigation Owner: None`, so the guidance audio is not delivered.
-- **Fix**: inside `handleAltAudioUpdate`, replace one conditional branch (`beq`) that checks whether guidance is active with a NOP. The guidance audio is then delivered whether or not a destination is set, so sound works without a destination too.
+## Why was there no sound?
 
-## Test environment
+The head unit has a rule: "only send CarPlay voice prompts to the speakers while CarPlay is guiding a route." Free driving is not route guidance, so even though the iPhone sends the voice prompt, the head unit never connects it to the speakers.
 
-**Note:** this was verified only on the combination below. Other firmware may not have the same bytes at the same position.
+## How is it fixed?
 
-| Item | Details |
-| --- | --- |
-| Car | BMW F33 LCI (Korean market) |
-| Head unit | EVO iDrive 6 (NBT EVO ID6), QNX-based, 6WB instrument cluster |
-| Access | OBD-ENET cable + Ethernet adapter, SSH (shell prompt `hu-omap`) |
-| Target file | `/opt/conn/bin/Connectivity` (ARM ELF, 7,529,956 bytes) |
-| Original SHA-256 | `17a31d3cabfb4d1d3ae535d85d4e1999ef999d57de3face258401d4396641d5f` |
+In the head unit's `Connectivity` file, **only that one check is removed.** The change is a single instruction (4 bytes).
 
-## How it works
+- Inside a function called `handleAltAudioUpdate`, there is a "skip if not guiding a route" instruction (`beq`).
+- Replace it with "do nothing" (`NOP`, bytes `00 00 a0 e1`), and the voice prompt is connected whether or not a route is active.
 
-`handleAltAudioUpdate` is called when the CarPlay guidance audio (Alt Audio) state changes. In no-destination driving, it skips the request for the guidance audio path. The following is a simplified version of the disassembly.
+**The file location and the byte position differ between cars (firmware versions).** Don't reuse someone else's position. Find this function and its `beq` in your own car's file and change it there. How to find it is in [More details](#more-details) below.
+
+## Before you start
+
+- This replaces an executable on the head unit. **Always keep a backup of the original**, and work with the car parked.
+- You do this at your own risk.
+- You need SSH access to the head unit. (How to enable SSH is not covered here.)
+- A firmware update or coding that replaces the file removes the patch; just apply it again.
+
+## Steps (summary)
+
+1. Connect to the head unit over SSH and find where your car's `Connectivity` file is. (Author's car: `/opt/conn/bin/Connectivity`)
+2. Copy the original out as a backup.
+   - **Via USB**: copy it to a USB stick plugged into the car. (`cp <path to Connectivity> /fs/usb0/`)
+   - **If a computer is connected to the car**: transfer it straight to the computer over SSH (an SFTP program such as WinSCP or FileZilla, or `scp`).
+3. In the file, find the `beq` instruction inside the `handleAltAudioUpdate` function and change it to `00 00 a0 e1` (NOP).
+4. Put the modified file back into the car the same way (USB or computer) and replace the original. The location of this file is normally **read-only** (writing is blocked), so you briefly allow writing and then lock it again:<br>
+   1\) **Allow writing**: `mount -uw /fs/sda0`<br>
+   2\) **Replace**: rename the original to `Connectivity.orig` in the same folder, then put the modified file in as `Connectivity`. Set its permissions to match the original (`chmod 775`).<br>
+   3\) **Back to read-only**: `mount -ur /fs/sda0`
+
+   `/fs/sda0` is where this file lives on the author's car. The exact commands are in step 4 of "Patching directly in the car" under [More details](#more-details).
+5. Reboot the head unit, start CarPlay navigation without a destination, and check that the voice prompts play.
+
+## Undo
+
+As when replacing, allow writing (`mount -uw /fs/sda0`), rename `Connectivity.orig` in the same folder back to `Connectivity`, then return to read-only (`mount -ur /fs/sda0`). Reboot and everything is back to the original. The backup on your USB stick or computer is your last safety net.
+
+## More details
+
+Open these only if you need them.
+
+<details>
+<summary><b>Root cause (what the logs show)</b></summary>
+
+- With a destination set, the CarPlay log shows `Navigation Owner : Apple Device`, and only then is the voice prompt path connected (`sourceID=23 → sinkID=4` on the jacinto side).
+- In free driving it shows `Navigation Owner : None`, and this connection never appears.
+- Even in free driving, the voice prompt (Alt Audio) stream itself reaches the head unit. Only the connection to the speakers is missing.
+- The built-in navigation voice (`sourceID=17 → sinkID=4`) is always connected, so it is not affected.
+- These lines are written to the omap-side log by the CarPlay connection library (`libconn_carplay.so`). Compare them with and without a destination to confirm you have the same symptom.
+
+</details>
+
+<details>
+<summary><b>The code being changed</b></summary>
+
+`handleAltAudioUpdate` is called when the CarPlay voice prompt state changes. Simplified:
 
 ```
 handleAltAudioUpdate(duckAudio, connectionID):
     log(bDuckAudio, mConnctionID, CountBuildHighSync, TurnByTurn)
-    turnByTurn = CarPlay guidance state      # 0 in no-destination driving
+    turnByTurn = CarPlay route guidance state   # 0 in free driving
 
-    if turnByTurn == 0:                      # cmp r0,#0 ; beq  <- before the patch it jumps here
-        return                               # guidance audio path is not requested -> no sound
+    if turnByTurn == 0:                         # cmp r0,#0 ; beq  ← skips here
+        return                                  # no voice path requested → silent
 
-    requestBuildHighSyncConnection           # (guidance audio path)nonzero: guidance audio is passed on
-                                             # -> jacinto: source 23 -> sink 4 connection
+    requestBuildHighSyncConnection              # request voice path (source 23 → sink 4)
 ```
 
-1. **Compare** `cmp r0,#0`: checks whether the guidance state is 0 (off).
-2. **Jump** `beq` (`19 00 00 0a`): if it is 0, the connection request is skipped. This is why there was no sound in no-destination driving.
-3. **Connection request** `requestBuildHighSyncConnection`: if it is not 0, the guidance audio path (source 23 → sink 4) is requested.
+Replacing the `beq` right after `cmp r0,#0` with a NOP removes the skip, so `requestBuildHighSyncConnection` always runs.
 
-✅ **What to change**: replacing `beq` with `nop` (`00 00 a0 e1`) removes the jump, so step 3 always runs regardless of the state.
+</details>
 
-**Limits**: the pseudocode simplifies only the area around this branch. The real function has other branches (ducking vs. non-ducking, handling of the connection count `CountBuildHighSync`, and so on), and I did not analyze all of them. That is why the "possible side effects" below remain open.
+<details>
+<summary><b>Finding the position in your own car's file</b></summary>
 
-## Applying and restoring
+1. Get the `Connectivity` file onto a computer: copy it via USB, or if a computer is connected to the car, pull it directly with SFTP/`scp`.
+2. Open it in a disassembler (Ghidra, IDA, etc.). It is 32-bit ARM, little-endian. You can also show the file to an AI and ask it to find the same spot.
+3. Search for the string `handleAltAudioUpdate` (or the log text `TurnByTurn`) and go to the function that uses it.
+4. In that function, find the `cmp r0, #0` + `beq` pair right after the route guidance state is read. If the code reached when the `beq` does not jump calls `requestBuildHighSyncConnection`, you have the right one.
+5. Note the file offset of that `beq`. Its bytes look like `?? ?? ?? 0a` (last byte `0a`).
+6. Change those 4 bytes to `00 00 a0 e1`. The file size must stay the same.
 
-The change is 4 bytes inside the `Connectivity` file. Writing directly into the memory of the running `Connectivity` process is blocked, so a patched copy of the original is swapped in and the unit is rebooted to apply it.
-
-The partition holding the file, `/fs/sda0` (`/opt`), is **read-only** by default. So right before swapping the file, make it writable with `mount -uw /fs/sda0`, and after the swap, return it to read-only with `mount -ur /fs/sda0`. This is already included in the steps below.
+Author's car, for reference (yours may differ):
 
 | Item | Value |
 | --- | --- |
-| Position | block 1306899 in `dd bs=4` units |
-| Original | `19 00 00 0a` (`beq`) |
-| Patch | `00 00 a0 e1` (NOP) |
-| Surrounding 20 bytes (original) | `2c 30 93 e5  33 ff 2f e1  00 00 50 e3  19 00 00 0a  24 30 94 e5` |
+| Car | BMW F33 LCI (Korea), EVO iDrive 6, 6WB cluster |
+| File | `/opt/conn/bin/Connectivity` (7,529,956 bytes) |
+| Original SHA-256 | `17a31d3cabfb4d1d3ae535d85d4e1999ef999d57de3face258401d4396641d5f` |
+| `beq` offset | `0x4FC44C` (block 1306899 with `dd bs=4`) |
+| Surrounding bytes | `2c 30 93 e5  33 ff 2f e1  00 00 50 e3  [19 00 00 0a]  24 30 94 e5` |
+| After patch | `[19 00 00 0a]` → `00 00 a0 e1` |
 
-The car's shell has no `od`, `hexdump`, `xxd`, `touch`, `chown`, `awk` or `python`. Bytes were checked with `sed -n l`, and the binary string was produced with the ksh builtin `print -n`.
+</details>
 
-### Steps
+<details>
+<summary><b>Patching directly in the car (SSH commands, no computer)</b></summary>
 
-**Prerequisite: SSH access**
+Use this when you already know the offset. The author did it this way from a terminal app on an Android phone. The car's shell has no `hexdump`, `xxd`, `python`, etc., so only `dd`, `sed -n l` and the ksh built-in `print` are used.
 
-This method requires SSH access to the head unit. SSH is not open by default, so you first have to open it using the methods already known in the community. This document does not cover how to open SSH.
-
-- **Connection**: connect your terminal to the head unit with an OBD-ENET cable and an Ethernet adapter and log in over SSH. The author used a terminal app on an Android phone.
-- **Check the connection**: if the shell prompt looks like `hu-omap:/dev/shmem>`, you are in the omap-side shell. Run all commands below in this shell.
-- **Conditions**: do this while parked, and do not touch the file before the backup in step 1 is finished.
-
-**What you need: a USB stick for the backup**
-
-To keep one more copy of the original `Connectivity` outside the car, plug a writable USB stick into the car's USB port. The file is about 7.5 MB, so 8 MB or more of free space is enough. Before step 1, connect over SSH and check that `ls /fs/usb0` works.
-
-**Pre-check: verify the original bytes**
-
-Before patching, check that the target position matches the original described here. If the output differs, you probably have different firmware, so stop here.
+Below, `FILE` is the path of `Connectivity` on your car and `N` is the `beq` offset ÷ 4. `/fs/sda0` is the partition holding that file on the author's car (read-only by default).
 
 ```
-dd if=/opt/conn/bin/Connectivity bs=4 skip=1306896 count=5 | sed -n l
-# Expected output (original; computed from the bytes in the table above): shown on two lines
-# ,0\223\3453\377/\341\000\000P\343\031\000\000$
-# $0\224\345$
-```
+# 0. Check the position: beq ends in byte 0a, so the output is split over two lines
+dd if=FILE bs=4 skip=N count=1 | sed -n l
 
-1. **Back up (two copies of the original)**. Create `t_Connectivity.orig` on the USB stick. The in-car backup (`Connectivity.orig`) is created during the swap in step 5.
+# 1. USB backup
+cp FILE /fs/usb0/t_Connectivity.orig
 
-```
-cp /opt/conn/bin/Connectivity /fs/usb0/t_Connectivity.orig
-ls -l /fs/usb0/t_Connectivity.orig   # check that it is 7529956 bytes
-```
-
-2. **Create the 4-byte NOP file** (`/dev/shmem` is RAM, so it is cleared when the car is switched off).
-
-```
+# 2. Make the 4-byte NOP (/dev/shmem is RAM)
 (dd if=/dev/zero bs=1 count=2 2>/dev/null; print -n '\0240\0341') > /dev/shmem/t_nop
+
+# 3. Patch a copy in RAM, then check (same size, output \000\000\240\341$)
+cp FILE /dev/shmem/t_Conn_patched
+dd if=/dev/shmem/t_nop of=/dev/shmem/t_Conn_patched bs=4 seek=N conv=notrunc
+ls -l FILE /dev/shmem/t_Conn_patched
+dd if=/dev/shmem/t_Conn_patched bs=4 skip=N count=1 | sed -n l
+
+# 4. Replace (keep the original as .orig)
+mount -uw /fs/sda0
+cp /dev/shmem/t_Conn_patched FILE.new && chmod 775 FILE.new
+mv FILE FILE.orig && mv FILE.new FILE
+mount -ur /fs/sda0
+
+# 5. Reboot
 ```
 
-3. **Patch a copy in RAM**. The live file is not touched. The goal is to overwrite exactly 4 bytes. The `dd` options below are simply the way the author did it. When it finishes, make sure the file size is still 7,529,956 bytes, and stop if it is not.
-
-```
-cp /opt/conn/bin/Connectivity /dev/shmem/t_Conn_patched
-dd if=/dev/shmem/t_nop of=/dev/shmem/t_Conn_patched bs=4 seek=1306899 conv=notrunc
-ls -l /dev/shmem/t_Conn_patched
-```
-
-4. **Verify the patch**. After patching, the output should be a single line like the one below (the original appears split over two lines because of its `0x0a` byte). The live file should still be the original at this point.
-
-```
-dd if=/dev/shmem/t_Conn_patched bs=4 skip=1306896 count=5 | sed -n l
-# Expected output: ,0\223\3453\377/\341\000\000P\343\000\000\240\341$0\224\345$
-```
-
-5. **Swap**. If anything fails, stop this sequence and restore the original. Since `/fs/sda0` is read-only by default, make it writable briefly, and return it to read-only when done.
+Undo:
 
 ```
 mount -uw /fs/sda0
-cp /dev/shmem/t_Conn_patched /opt/conn/bin/Connectivity.new && chmod 775 /opt/conn/bin/Connectivity.new
-mv /opt/conn/bin/Connectivity /opt/conn/bin/Connectivity.orig && mv /opt/conn/bin/Connectivity.new /opt/conn/bin/Connectivity
-dd if=/opt/conn/bin/Connectivity bs=4 skip=1306896 count=5 | sed -n l
+cp FILE.orig FILE.rst && mv FILE.rst FILE
 mount -ur /fs/sda0
 ```
 
-6. **Reboot the head unit** (rebooting drops the SSH connection, so reconnect after it has booted). `Connectivity` is not restarted automatically if it dies (`MaxProcessRestarts=0`), so applying the change by rebooting is the safer way.
-7. **Check**. Start CarPlay in no-destination driving (no route set) and see whether the guidance voice plays. Also check music, phone calls and the stock navigation. For the logs, run `on -f hu-jacinto sloginfo | grep "sourceID=23"` within 10 seconds after the sound (the log scrolls away quickly).
+- `Connectivity` is not restarted automatically if it dies (`MaxProcessRestarts=0`), so apply the change with a reboot.
+- The car has no `chown`, so the file owner becomes root; no problems were seen.
+- Log check: within 10 seconds after a voice prompt, run `on -f hu-jacinto sloginfo | grep "sourceID=23"`
 
-### Restore
+</details>
 
-```
-mount -uw /fs/sda0
-cp /opt/conn/bin/Connectivity.orig /opt/conn/bin/Connectivity.rst && mv /opt/conn/bin/Connectivity.rst /opt/conn/bin/Connectivity
-mount -ur /fs/sda0
-```
+<details>
+<summary><b>Other approaches that did not work</b></summary>
 
-After restoring, reboot the head unit. `Connectivity` does not manage the SSH server (there is no SSH entry in its process-management config), so SSH is expected to stay alive even if this file is broken, but this was not actually tested. The `t_Connectivity.orig` on the USB stick is the last-resort backup.
+- `NativeNaviSupported=NO` in `carplay.ini`: no change
+- Removing the AltAudio line in `carplay.ini`: broke CarPlay audio entirely (reverted)
 
-### If something goes wrong
+</details>
 
-- **Error during step 5**: if `Connectivity` is missing or its size looks wrong, with the partition still writable run `mv /opt/conn/bin/Connectivity.orig /opt/conn/bin/Connectivity` to put it back, then run `mount -ur /fs/sda0`. A leftover `Connectivity.new` can be ignored.
-- **CarPlay or sound is wrong after reboot, but SSH works**: run the restore procedure above and reboot again.
-- **SSH does not work after reboot either**: this document cannot recover from that. The author has not been in this situation and has not verified any recovery method. So only reboot while parked and after the step 5 verification output matched.
-
-## What was confirmed
-
-These were confirmed in three ways: log comparison, binary reverse engineering, and a real-car test.
-
-- **Log comparison**: in the log with a destination set, a `sourceID=23 → sinkID=4` connection appears on jacinto. In the log without a destination, it never appears. The stock navigation voice (`sourceID=17 → sinkID=4`) is always connected.
-- **Where "Navigation Owner" comes from**: the CarPlay connection library (`libconn_carplay.so`) writes it to the omap-side log in the form `Modes changed: … Navigation Owner : Apple Device` or `… Navigation Owner : None`. Comparing this line with and without a destination shows whether you have the same symptom.
-- **The audio stream does arrive**: even without a destination, the CarPlay Alt Audio (ducking audio) stream reaches the head unit, but with no output connection there is no sound.
-- **Location of the branch**: in `handleAltAudioUpdate` of `Connectivity`, there is a `cmp r0,#0` + `beq` pair that skips the `requestBuildHighSyncConnection` call when the TurnByTurn value is 0. File offset `0x4FC44C` is that `beq`.
-- **Real-car test**: after patching and rebooting, guidance voice plays in no-destination driving. Music, phone calls and the stock navigation are also normal. The patch survives reboots (because the file itself was replaced).
-- **Attempts that had no effect**: `NativeNaviSupported=NO` in `carplay.ini` had no effect, and removing the AltAudio line from `FormatSupport` broke CarPlay sound entirely. Both were reverted.
-
-## Cautions
-
-- **Other firmware / models**: the offsets and bytes are for the file with the SHA-256 above. If your hash differs, do not use them as they are; first check whether the original bytes in the "Applying and restoring" table match.
-- **Possible side effects**: because the guidance audio path is now always requested, I have not checked over a long period whether sound overlaps or cuts out in other situations such as phone calls, Siri, or music resuming. Behavior when a destination is set has also not been tested over the long term.
-- **Unexplained log**: a `kDuplicateErr` AirPlay assert appeared only when there was no destination. I did not investigate its relation to the patch.
-- **File owner**: the car has no `chown`, so the file's owner became root (permissions stay 775). No problem was observed.
-- **Updates**: if a firmware update or coding replaces `Connectivity`, the patch is lost.
-
-## Revision history
+## History
 
 | Date | Change |
 | --- | --- |
 | 2026-11-25 | First version. Verified on one BMW F33 LCI |
+| 2026-11-30 | Reflects results from many users. Rewritten to find the position in each car's own file, with a plain explanation separated from the details |
