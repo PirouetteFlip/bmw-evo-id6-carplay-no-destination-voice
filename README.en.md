@@ -35,6 +35,15 @@ In the head unit's `Connectivity` file, **only that one check is removed.** The 
 ## Steps (summary)
 
 1. Connect to the head unit over SSH and find where your car's `Connectivity` file is. (Author's car: `/opt/conn/bin/Connectivity`)
+
+   Method 1. Check the path of the running program
+   ```
+   pidin arg | grep -i connectivity
+   ```
+   Method 2. Search for the file
+   ```
+   find /opt /fs -name 'Connectivity*' 2>/dev/null
+   ```
 2. Copy the original out as a backup.
    - **Via USB**: copy it to a USB stick plugged into the car. (`cp <path to Connectivity> /fs/usb0/`)
    - **If a computer is connected to the car**: transfer it straight to the computer over SSH (an SFTP program such as WinSCP or FileZilla, or `scp`).

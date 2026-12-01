@@ -35,6 +35,15 @@ BMW EVO iDrive 6 차량에서 CarPlay 내비를 **목적지 없이(안심주행)
 ## 적용 순서 (요약)
 
 1. SSH로 헤드유닛에 접속하고, 본인 차량의 `Connectivity` 파일 위치를 확인합니다. (작성자 차량: `/opt/conn/bin/Connectivity`)
+
+   방법1. 실행 중인 프로그램에서 경로 확인
+   ```
+   pidin arg | grep -i connectivity
+   ```
+   방법2. 파일 검색
+   ```
+   find /opt /fs -name 'Connectivity*' 2>/dev/null
+   ```
 2. 원본을 꺼내 백업합니다.
    - **USB로**: 차에 꽂은 USB에 복사합니다. (`cp <Connectivity 경로> /fs/usb0/`)
    - **컴퓨터를 차에 연결한 경우**: SSH 파일 전송(WinSCP, FileZilla 같은 SFTP 프로그램이나 `scp`)으로 컴퓨터에 바로 가져옵니다.
