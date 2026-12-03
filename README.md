@@ -96,7 +96,7 @@ handleAltAudioUpdate(duckAudio, connectionID):
 </details>
 
 <details>
-<summary><b>본인 차량 파일에서 위치 찾는 법</b></summary>
+<summary><b>본인 차량 파일에서 수정할 위치 찾는 법</b></summary>
 
 1. `Connectivity` 파일을 컴퓨터로 가져옵니다. USB에 복사해 옮기거나, 컴퓨터를 차에 연결했다면 SFTP/`scp`로 바로 가져옵니다.
 2. 디스어셈블러(Ghidra, IDA 등)로 엽니다. ARM 32비트, 리틀 엔디언입니다. AI에게 파일을 보여 주고 같은 위치를 찾아 달라고 해도 됩니다.
